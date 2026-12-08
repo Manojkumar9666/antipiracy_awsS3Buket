@@ -1,0 +1,136 @@
+name: Deploy Azure Function
+
+on:
+  workflow_dispatch:
+    inputs:
+
+      environment:
+        description: 'Select the environment'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - prod
+      functionName:
+        description: 'Function App Name'
+        required: true
+        type: choice
+        options:
+          - func-security-domain-discovery-dev-northeurope
+          - func-security-domain-discovery-prod-northeurope
+          - func-security-snowflake-connector-dev-northeurope
+          - func-security-snowflake-connector-prod-northeurope
+          - func-security-telegram-monitor-dev-northeurope
+          - func-security-telegram-monitor-prod-northeurope
+          - func-security-aws-shield-metrics-dev-northeurope
+          - func-security-aws-shield-metrics-prod-northeurope
+          - func-security-exposure-score-dev-northeurope
+          - func-security-exposure-score-prod-northeurope
+          - func-security-local-admin-insights-prod-northeurope
+          - func-security-local-admin-insights-dev-northeurope
+          - func-security-log-archiver-tool-prod-northeurope
+          - func-security-log-archiver-tool-dev-northeurope
+          - func-security-defender-log-forwarder-dev-northeurope
+          - func-security-defender-log-forwarder-prod-northeurope
+          - func-security-safename-api-connector-dev-northeurope
+          - func-security-safename-api-connector-prod-northeurope
+          - func-security-health-report-prod-northeurope
+          - func-security-health-report-dev-northeurope
+          - func-security-ca-reporting-connector-prod-northeurope
+          - func-security-aad-device-list-dev-northeurope
+          - func-security-aad-device-list-prod-northeurope
+          - func-security-domain-discovery-dev-centralindia
+          - func-security-domain-discovery-prod-centralindia
+          - func-security-snowflake-connector-dev-centralindia
+          - func-security-snowflake-connector-prod-centralindia
+          - func-security-telegram-monitor-dev-centralindia
+          - func-security-telegram-monitor-prod-centralindia
+          - func-security-aws-shield-metrics-dev-centralindia
+          - func-security-aws-shield-metrics-prod-centralindia
+          - func-security-exposure-score-dev-centralindia
+          - func-security-exposure-score-prod-centralindia
+          - func-security-local-admin-insights-prod-centralindia
+          - func-security-local-admin-insights-dev-centralindia
+          - func-security-log-archiver-tool-prod-centralindia
+          - func-security-log-archiver-tool-dev-centralindia
+          - func-security-defender-log-forwarder-dev-centralindia
+          - func-security-defender-log-forwarder-prod-centralindia
+          - func-security-safename-api-connector-dev-centralindia
+          - func-security-safename-api-connector-prod-centralindia
+          - func-security-health-report-prod-centralindia
+          - func-security-health-report-dev-centralindia
+          - func-security-ca-reporting-connector-prod-centralindia
+          - func-security-aad-device-list-dev-centralindia
+          - func-security-aad-device-list-prod-centralindia
+      resourceGroup:
+        description: 'Resource Group Name'
+        required: true
+        type: choice
+        options:
+          - rg-antipiracy-automation-dev-centralindia
+          - rg-antipiracy-automation-prod-centralindia
+          # - rg-security-functions-dev-northeurope
+          # - rg-security-functions-prod-northeurope
+      appDirectory:
+        description: 'Subdirectory for the app'
+        required: true
+        type: choice
+        options:
+          - dazn-domain-discovery
+          - snowflake
+          - exposure-score-report
+          - telegram-monitor
+          - aws-shield-attack
+          - local-admin-insight
+          - log-archiver-tool
+          - defender-log-forwarder
+          - safename-api-connector
+          - health-report
+          - conditional-access-config-reporting
+          - aad-device-list
+
+env:
+  AZURE_FUNCTIONAPP_NAME: ${{ github.event.inputs.functionName }}
+  PYTHON_VERSION: '3.10'
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    steps:
+    - name: 'Checkout GitHub Action'
+      uses: actions/checkout@v3
+
+    - name: Azure Login
+      uses: azure/login@v1
+      with:
+        creds: '{"clientId":"${{ secrets.CLIENT_ID }}", "clientSecret":"${{ secrets.CLIENT_SECRET }}", "subscriptionId":"${{ secrets.SUBSCRIPTION_ID }}", "tenantId":"${{ secrets.TENANT_ID }}"}'
+
+    - name: Get Function Publish Profile
+      run: |
+        echo "PUBLISH_PROFILE=$(az functionapp deployment list-publishing-profiles --name ${{ github.event.inputs.functionName }} --resource-group ${{ github.event.inputs.resourceGroup }} --xml)" >> $GITHUB_ENV
+
+    - name: Set Package Path
+      run: echo "AZURE_FUNCTIONAPP_PACKAGE_PATH=apps/${{ github.event.inputs.appDirectory }}" >> $GITHUB_ENV
+
+    - name: Setup Python ${{ env.PYTHON_VERSION }} Environment
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+
+    - name: 'Resolve Project Dependencies Using Pip'
+      run: |
+        pushd './${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}'
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt --target=".python_packages/lib/site-packages"
+        popd
+
+    - name: 'Run Azure Functions Action'
+      uses: Azure/functions-action@v1
+      with:
+        app-name: ${{ env.AZURE_FUNCTIONAPP_NAME }}
+        package: ${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}
+        publish-profile: ${{ env.PUBLISH_PROFILE }}
+        scm-do-build-during-deployment: true
+        enable-oryx-build: true

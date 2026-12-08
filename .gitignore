@@ -1,0 +1,18 @@
+# Python
+venv/
+__pycache__/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfout
+upload/
+crash.log
+
+# Old Azure copy of the dev workflow
+dev-build111.yml
+
+# macOS
+.DS_Store

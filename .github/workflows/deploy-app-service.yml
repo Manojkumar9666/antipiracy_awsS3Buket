@@ -1,0 +1,87 @@
+name: Deploy App Service Web App
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Select the environment'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - prod
+      appName:
+        description: 'App Service Name'
+        required: true
+        type: choice
+        # Must match local.dmcaAutomation_app_name in terraform/locals.tf.
+        options:
+          - as-antipiracy-dmcaautomation-dev-centralindia
+          - as-antipiracy-dmcaautomation-prod-centralindia
+      appDirectory:
+        description: 'Subdirectory for the app'
+        required: true
+        type: choice
+        options:
+          - dashboard
+
+env:
+  APP_SERVICE_NAME: ${{ github.event.inputs.appName }}
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+
+    steps:
+      - name: 'Checkout GitHub Action'
+        uses: actions/checkout@v3
+
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          creds: '{"clientId":"${{ secrets.CLIENT_ID }}", "clientSecret":"${{ secrets.CLIENT_SECRET }}", "subscriptionId":"${{ secrets.SUBSCRIPTION_ID }}", "tenantId":"${{ secrets.TENANT_ID }}"}'
+
+      - name: Set Resource Group Name
+        run: |
+          if [ "${{ github.event.inputs.environment }}" == "dev" ]; then
+            echo "RESOURCE_GROUP=rg-ap-dashboard-dev-centralindia" >> $GITHUB_ENV
+          elif [ "${{ github.event.inputs.environment }}" == "prod" ]; then
+            echo "RESOURCE_GROUP=rg-ap-dashboard-prod-centralindia" >> $GITHUB_ENV
+          else
+            echo "Invalid environment selected"
+            exit 1
+          fi
+
+      - name: Zip the application code
+        run: |
+          cd webapps/${{ github.event.inputs.appDirectory }}
+          # Ship only what the server runs: the legacy React/Streamlit code, tests
+          # and infrastructure definitions stay out of the package.
+          zip -r ../../app.zip . -x 'src/*' 'python/*' 'worker/*' 'public/*' 'node_modules/*' 'tests/*' 'infrastructure/*' 'docs/*' 'data/*' '.venv/*' '.env' '*.md'
+
+      - name: List contents of the zip file
+        run: unzip -l app.zip
+
+      - name: Get Function Publish Profile
+        run: |
+          echo "PUBLISH_PROFILE=$(az webapp deployment list-publishing-profiles --name ${{ github.event.inputs.appName }} --resource-group ${{ env.RESOURCE_GROUP }} --xml)" >> $GITHUB_ENV
+
+      - name: Set Package Path
+        run: echo "AZURE_APPSERVICE_PACKAGE_PATH=webapps/${{ github.event.inputs.appDirectory }}" >> $GITHUB_ENV
+
+      - name: 'Deploy to Azure Web App'
+        uses: azure/webapps-deploy@v2
+        with:
+          app-name: ${{ env.APP_SERVICE_NAME }}
+          publish-profile: ${{ env.PUBLISH_PROFILE }}
+          package: './app.zip'
+
+      - name: Output Deployment Results
+        run: |
+          echo "## Deployment Results" >> $GITHUB_STEP_SUMMARY
+          echo "- **Environment:** ${{ github.event.inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **App Service Name:** ${{ github.event.inputs.appName }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Subdirectory:** ${{ github.event.inputs.appDirectory }}" >> $GITHUB_STEP_SUMMARY

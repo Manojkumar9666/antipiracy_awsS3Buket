@@ -1,0 +1,118 @@
+name: dev Infrastructure Build
+
+on:
+  workflow_dispatch:
+
+env:
+  ENVIRONMENT: dev
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  TERRAFORM_DIRECTORY: ./terraform/
+  TERRAFORM_VERSION: ~1.10.0
+  BACKEND_CONFIG: ./config/dev/config.remote
+  VAR_FILE: ./config/dev/terraform.tfvars
+  PLAN_TFOUT: ../upload/plan.tfout
+  TF_VAR_git_repo: ${{ github.repository }}
+
+jobs:
+
+  run-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Run Terraform fmt
+        run: terraform fmt -recursive -check
+        continue-on-error: false
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+  terraform-plan:
+    environment: dev
+    needs: run-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: AWS Login
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify AWS Login
+        run: aws sts get-caller-identity
+
+      - name: Terraform init
+        run: terraform init -backend-config=${{ env.BACKEND_CONFIG }}
+        continue-on-error: false
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+      - name: Create directories
+        run: mkdir -p upload
+
+      - name: Terraform Validate
+        run: terraform validate
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+      - name: Terraform Plan
+        run: terraform plan -var="environment=${{ env.ENVIRONMENT }}" -var-file="${{ env.VAR_FILE }}" -out="${{ env.PLAN_TFOUT }}"
+        continue-on-error: false
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upload
+          path: ./upload/
+
+  terraform-apply:
+    environment: dev
+    needs: terraform-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: AWS Login
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify AWS Login
+        run: aws sts get-caller-identity
+
+      - name: Terraform init
+        run: terraform init -backend-config=${{ env.BACKEND_CONFIG }}
+        continue-on-error: false
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: upload
+          path: ./upload/
+
+      - name: Terraform Apply
+        run: terraform apply ${{ env.PLAN_TFOUT }}
+        continue-on-error: false
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}

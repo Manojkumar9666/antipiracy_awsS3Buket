@@ -1,0 +1,113 @@
+name: Prod Infrastructure Build
+
+on:
+  workflow_dispatch:
+
+env: 
+  ENVIRONMENT: prod
+  ARM_CLIENT_ID: ${{ secrets.CLIENT_ID }}
+  ARM_CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.SUBSCRIPTION_ID }}
+  ARM_TENANT_ID: ${{ secrets.TENANT_ID }}
+  TERRAFORM_DIRECTORY: ./terraform/
+  TERRAFORM_VERSION: ~1.0.0
+  BACKEND_CONFIG: ./config/prod/config.remote
+  VAR_FILE: ./config/prod/terraform.tfvars
+  PLAN_TFOUT: ../upload/plan.tfout
+  TF_VAR_repo: ${{ github.repository }}
+  TF_VAR_dmca_auth_client_secret: ${{secrets.DMCA_CLIENT_SECRET}}
+  TF_VAR_dmca_auth_client_id: ${{secrets.DMCA_CLIENT_ID}}
+  TF_VAR_tenant_id: ${{ secrets.TENANT_ID }}
+  TF_VAR_function_api_key: ${{ secrets.FUNCTION_API_KEY }}
+  TF_VAR_DB_USER: ${{ secrets.DB_USER }}
+  TF_VAR_DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+  TF_VAR_logic_app_endpoint: ${{ secrets.LOGIC_APP_ENDPOINT }}
+
+jobs:
+
+  run-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    steps:
+      - uses: actions/checkout@v2
+      - uses: hashicorp/setup-terraform@v1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+  
+      - name: Run Terraform fmt
+        run: terraform fmt -recursive -check
+        continue-on-error: false
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+  terraform-plan:
+    environment: prod
+    needs: run-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v2
+      - uses: hashicorp/setup-terraform@v1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          creds: '{"clientId":"${{ secrets.CLIENT_ID }}", "clientSecret":"${{ secrets.CLIENT_SECRET }}", "subscriptionId":"${{ secrets.SUBSCRIPTION_ID }}", "tenantId":"${{ secrets.TENANT_ID }}"}'
+
+      - name: Terraform init
+        run: terraform init -backend-config=${{ env.BACKEND_CONFIG }}
+        continue-on-error: false
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+      - name: Create directories
+        run: mkdir -p upload
+
+      - name: Terraform Validate
+        run: terraform validate
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+      - name: Terraform Plan
+        run: terraform plan -var environment=${{ env.ENVIRONMENT }} -var-file=${{ env.VAR_FILE }} -out=${{ env.PLAN_TFOUT }}
+        continue-on-error: false
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upload
+          path: ./upload/
+
+  terraform-apply:
+    environment: prod
+    needs: terraform-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45  # PostgreSQL creation alone takes ~6 min
+
+    steps:
+      - uses: actions/checkout@v2
+      - uses: hashicorp/setup-terraform@v1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          creds: '{"clientId":"${{ secrets.CLIENT_ID }}", "clientSecret":"${{ secrets.CLIENT_SECRET }}", "subscriptionId":"${{ secrets.SUBSCRIPTION_ID }}", "tenantId":"${{ secrets.TENANT_ID }}"}'
+
+      - name: Terraform init
+        run: terraform init -backend-config=${{ env.BACKEND_CONFIG }}
+        continue-on-error: false
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: upload
+          path: ./upload/
+
+      - name: Terraform Apply
+        run: terraform apply ${{ env.PLAN_TFOUT }}
+        continue-on-error: true
+        working-directory: ${{ env.TERRAFORM_DIRECTORY }}
