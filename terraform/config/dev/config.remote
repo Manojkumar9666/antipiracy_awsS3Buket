@@ -1,6 +1,6 @@
 # S3 backend for dev state. The state bucket must already exist
-# (it is NOT the evidence bucket). Confirm the name with DevOps.
-bucket       = "TODO-dev-terraform-state-bucket"
+# (it is NOT the evidence bucket). Created manually in 534670738081.
+bucket       = "dazn-antipiracy-tfstate-534670738081"
 key          = "antipiracy/dazn-ap-evidence/dev/terraform.tfstate"
 region       = "eu-central-1"
 encrypt      = true

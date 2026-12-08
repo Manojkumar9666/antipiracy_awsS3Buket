@@ -16,6 +16,9 @@ terraform {
 provider "aws" {
   region = var.region
 
+  # Refuse to run if the credentials belong to any other AWS account.
+  allowed_account_ids = [var.aws_account_id]
+
   # RFC-005 required tags, applied to every resource in this stack.
   default_tags {
     tags = {

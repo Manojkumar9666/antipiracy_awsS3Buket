@@ -9,6 +9,16 @@ variable "region" {
   }
 }
 
+variable "aws_account_id" {
+  description = "AWS account this stack may be applied to (provider refuses any other)"
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
+    error_message = "aws_account_id must be a 12-digit AWS account ID."
+  }
+}
+
 variable "bucket_name" {
   description = "Name of the evidence bucket"
   type        = string
